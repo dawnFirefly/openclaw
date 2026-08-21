@@ -11,6 +11,8 @@ import {
 } from "../../sessions/input-provenance.js";
 import { hasPersistedMedia } from "../../sessions/user-turn-media.js";
 
+export { readMessageToolResult } from "../../sessions/message-tool-result.js";
+
 export type PreparedSessionTranscriptDisplayCanvas = {
   boardWidgetName?: string;
   position: number;
@@ -211,67 +213,10 @@ export function readMessageToolCalls(message: Record<string, unknown>): MessageT
   });
 }
 
-export function readMessageToolResult(message: Record<string, unknown>): {
-  callId?: string;
-  sourceRouteConfirmed: boolean;
-  successful: boolean;
-} | null {
-  const role = normalizeHistoryType(message.role);
-  const toolName = readToolName(message)?.toLowerCase();
-  if (role !== "toolresult" && role !== "tool" && role !== "function" && toolName !== "message") {
-    return null;
-  }
-  if (toolName && toolName !== "message") {
-    return null;
-  }
-  const resultValues = [
-    message.details,
-    message.result,
-    message.output,
-    message.content,
-    message.text,
-  ];
-  const serialized = resultValues.map((value) => {
-    try {
-      return typeof value === "string" ? value : JSON.stringify(value);
-    } catch {
-      return "";
-    }
-  });
-  const failed =
-    message.isError === true ||
-    (message.error != null && message.error !== false) ||
-    serialized.some((value) => /"ok"\s*:\s*false/u.test(value ?? "")) ||
-    serialized.some((value) => /"dry_?run"\s*:\s*true/iu.test(value ?? "")) ||
-    serialized.some((value) =>
-      /"(?:deliveryStatus|delivery_status|status)"\s*:\s*"dry_run"/iu.test(value ?? ""),
-    ) ||
-    serialized.some((value) =>
-      /"(?:delivered|deliveryStatus|delivery_status|status|messageId)"\s*:\s*(?:false|"skipped"|"suppressed")/iu.test(
-        value ?? "",
-      ),
-    );
-  const callId = readToolCallId(message);
-  return {
-    ...(callId ? { callId } : {}),
-    sourceRouteConfirmed: readRecord(message.details)?.sourceReplyRoute === "current-source",
-    successful: !failed,
-  };
-}
-
 export function isForwardedSessionsSend(message: Record<string, unknown>): boolean {
   const provenance = normalizeInputProvenance(message.provenance);
   return (
     message.role === "assistant" &&
-    provenance?.kind === "inter_session" &&
-    provenance.sourceTool === "sessions_send"
-  );
-}
-
-export function isSessionsSendInterSessionUserMessage(message: Record<string, unknown>): boolean {
-  const provenance = normalizeInputProvenance(message.provenance);
-  return (
-    message.role === "user" &&
     provenance?.kind === "inter_session" &&
     provenance.sourceTool === "sessions_send"
   );
