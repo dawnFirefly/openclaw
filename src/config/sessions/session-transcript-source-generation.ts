@@ -100,19 +100,23 @@ export function ensureSessionTranscriptSourceGenerationInTransaction(
   database: Pick<OpenClawAgentDatabase, "db">,
   sessionId: string,
 ): string {
+  const existing = readSessionTranscriptSourceGenerationTokenInTransaction(database.db, sessionId);
+  if (existing) {
+    return existing;
+  }
   const generation = createTranscriptGeneration();
   const db = getSourceGenerationKysely(database.db);
-  executeSqliteQuerySync(
+  const inserted = executeSqliteQuerySync(
     database.db,
     db
       .insertInto("transcript_rewrite_watermarks")
       .values({ session_id: sessionId, generation, updated_at: Date.now() })
       .onConflict((conflict) => conflict.column("session_id").doNothing()),
   );
-  return (
-    readSessionTranscriptSourceGenerationInTransaction(database.db, sessionId)?.generation ??
-    generation
-  );
+  return inserted.numAffectedRows === 1n
+    ? generation
+    : (readSessionTranscriptSourceGenerationTokenInTransaction(database.db, sessionId) ??
+        generation);
 }
 
 /** Backfills legacy windows through the same source-generation policy before reconciliation. */

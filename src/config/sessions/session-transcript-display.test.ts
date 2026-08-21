@@ -899,7 +899,7 @@ describe("SQLite transcript display rows", () => {
         },
       ].slice(0, destinationMessages);
       await persistSessionTranscriptTurn(scope, {
-        messages: destinationEvents,
+        messages: withDisplayProjection(destinationEvents),
         touchSessionEntry: false,
       });
       const before = readState();
