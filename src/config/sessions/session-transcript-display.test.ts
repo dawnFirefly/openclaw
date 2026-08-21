@@ -18,6 +18,7 @@ import {
   rewriteTranscriptEventRowsExact,
   trimTranscriptForManualCompact,
 } from "./session-accessor.sqlite-transcript-write.js";
+import type { SessionTranscriptTurnMessageAppend } from "./session-accessor.types.js";
 import {
   readSessionTranscriptDisplayRowsInTransaction,
   readSessionTranscriptDisplayState,
@@ -41,6 +42,12 @@ type DisplayRow = {
   row_version: number;
   source_event_seq: number;
 };
+
+function withDisplayProjection(
+  messages: readonly SessionTranscriptTurnMessageAppend[],
+): SessionTranscriptTurnMessageAppend[] {
+  return messages.map((message) => ({ ...message, maintainDisplayProjection: true }));
+}
 
 describe("SQLite transcript display rows", () => {
   let stateDir: string;
@@ -136,7 +143,7 @@ describe("SQLite transcript display rows", () => {
 
   async function appendPlainPair(): Promise<void> {
     await persistSessionTranscriptTurn(scope, {
-      messages: [
+      messages: withDisplayProjection([
         {
           eventId: "user-1",
           parentId: null,
@@ -147,20 +154,35 @@ describe("SQLite transcript display rows", () => {
           parentId: "user-1",
           message: { role: "assistant", content: "hi" },
         },
-      ],
+      ]),
       touchSessionEntry: false,
     });
   }
 
+  it("keeps ordinary message appends off display maintenance until reader adoption", async () => {
+    await persistSessionTranscriptTurn(scope, {
+      messages: [{ message: { role: "user", content: "hello" } }],
+      touchSessionEntry: false,
+    });
+
+    expect(
+      database()
+        .db.prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'session_transcript_display_state'",
+        )
+        .get(),
+    ).toBeUndefined();
+  });
+
   it("keeps generation and existing identities stable across plain appends and no-op replay", async () => {
     await persistSessionTranscriptTurn(scope, {
-      messages: [
+      messages: withDisplayProjection([
         {
           eventId: "user-1",
           parentId: null,
           message: { role: "user", content: "hello" },
         },
-      ],
+      ]),
       touchSessionEntry: false,
     });
     const firstState = readState();
@@ -177,13 +199,13 @@ describe("SQLite transcript display rows", () => {
     ]);
 
     await persistSessionTranscriptTurn(scope, {
-      messages: [
+      messages: withDisplayProjection([
         {
           eventId: "assistant-1",
           parentId: "user-1",
           message: { role: "assistant", content: "hi" },
         },
-      ],
+      ]),
       touchSessionEntry: false,
     });
     const secondState = readState();
@@ -199,13 +221,13 @@ describe("SQLite transcript display rows", () => {
     });
 
     const replay = await persistSessionTranscriptTurn(scope, {
-      messages: [
+      messages: withDisplayProjection([
         {
           eventId: "assistant-1",
           parentId: "user-1",
           message: { role: "assistant", content: "hi" },
         },
-      ],
+      ]),
       touchSessionEntry: false,
     });
     expect(replay.appendedCount).toBe(0);
@@ -252,7 +274,7 @@ describe("SQLite transcript display rows", () => {
 
   it("returns bounded ready pages or a generation reset, never dirty rows", async () => {
     await persistSessionTranscriptTurn(scope, {
-      messages: [
+      messages: withDisplayProjection([
         { eventId: "m1", parentId: null, message: { role: "user", content: "one" } },
         {
           eventId: "m2",
@@ -260,7 +282,7 @@ describe("SQLite transcript display rows", () => {
           message: { role: "assistant", content: "two" },
         },
         { eventId: "m3", parentId: "m2", message: { role: "user", content: "three" } },
-      ],
+      ]),
       touchSessionEntry: false,
     });
     const generation = readState().generation;
@@ -542,13 +564,13 @@ describe("SQLite transcript display rows", () => {
       const sourceEntry = { sessionId: sourceScope.sessionId, updatedAt: 2 };
       await upsertSessionEntryCore(sourceScope, sourceEntry);
       await persistSessionTranscriptTurn(sourceScope, {
-        messages: [
+        messages: withDisplayProjection([
           {
             eventId: "source-assistant",
             parentId: null,
             message: { role: "assistant", content: "canonical source" },
           },
-        ],
+        ]),
         touchSessionEntry: false,
       });
       const sourceDatabase = openOpenClawAgentDatabase({
