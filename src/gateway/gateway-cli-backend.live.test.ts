@@ -10,7 +10,7 @@ import {
   type ResolvedCliBackend,
 } from "../agents/cli-backends.js";
 import { testing as cliBackendsTesting } from "../agents/cli-backends.test-support.js";
-import { getClaudeGeneration } from "../agents/cli-runner/claude-live-registry.js";
+import { getCliLiveSessionGeneration } from "../agents/cli-runner/cli-live-session-registry.js";
 import { isLiveTestEnabled } from "../agents/live-test-helpers.js";
 import { shouldSkipLiveProviderDrift } from "../agents/live-test-provider-drift.js";
 import { parseModelRef } from "../agents/model-selection.js";
@@ -643,7 +643,7 @@ describeLive("gateway live (cli backend)", () => {
         }
         logCliBackendLiveStep("agent-request:done", { status: payload?.status });
 
-        let cacheProbeOwner: Parameters<typeof getClaudeGeneration>[0] | undefined;
+        let cacheProbeOwner: Parameters<typeof getCliLiveSessionGeneration>[0] | undefined;
         let cacheProbeSteadyGeneration: string | undefined;
         if (CLI_CACHE_PROBE) {
           const history = await activeClient.request<{ sessionId?: string }>("chat.history", {
@@ -742,7 +742,7 @@ describeLive("gateway live (cli backend)", () => {
           ).toBe(true);
         } else if (CLI_RESUME) {
           logCliBackendLiveStep("agent-resume:start", { sessionKey, resumeNonce });
-          let continuityOwner: Parameters<typeof getClaudeGeneration>[0] | undefined;
+          let continuityOwner: Parameters<typeof getCliLiveSessionGeneration>[0] | undefined;
           let expectedLiveSessionGeneration: string | undefined;
           if (resumeContinuityProbe) {
             const nativeHistory = await activeClient.request<{
@@ -763,7 +763,7 @@ describeLive("gateway live (cli backend)", () => {
               sessionId: continuitySessionId,
               sessionKey,
             };
-            expectedLiveSessionGeneration = getClaudeGeneration(continuityOwner);
+            expectedLiveSessionGeneration = getCliLiveSessionGeneration(continuityOwner);
             expect(expectedLiveSessionGeneration).toBeTruthy();
           }
           const resumePayload = await requestWithCodexTimeoutRetry(
@@ -805,7 +805,7 @@ describeLive("gateway live (cli backend)", () => {
             expect(resumeText).toContain(schemaProbePlugin?.resultToken);
             // The first turn advertises one bootstrap-only tool. Establish the process baseline
             // after that tool retires so steady-turn reuse is not confused with valid schema drift.
-            cacheProbeSteadyGeneration = getClaudeGeneration(cacheProbeOwner!);
+            cacheProbeSteadyGeneration = getCliLiveSessionGeneration(cacheProbeOwner!);
             expect(cacheProbeSteadyGeneration).toBeTruthy();
           } else if (providerId === "codex-cli") {
             expect(resumeText).toContain(`CLI-RESUME-${resumeNonce}`);
@@ -815,7 +815,9 @@ describeLive("gateway live (cli backend)", () => {
             if (!continuityOwner || !expectedLiveSessionGeneration) {
               throw new Error("Claude CLI continuity probe lost its live-session generation");
             }
-            expect(getClaudeGeneration(continuityOwner)).toBe(expectedLiveSessionGeneration);
+            expect(getCliLiveSessionGeneration(continuityOwner)).toBe(
+              expectedLiveSessionGeneration,
+            );
           } else {
             expect(
               matchesCliBackendReply(resumeText, `CLI backend RESUME OK ${resumeNonce}.`),
@@ -863,7 +865,7 @@ describeLive("gateway live (cli backend)", () => {
               return;
             }
             expect(cacheHitRate).toBeGreaterThanOrEqual(CLI_BACKEND_MIN_CACHE_HIT_RATE);
-            expect(getClaudeGeneration(cacheProbeOwner!)).toBe(cacheProbeSteadyGeneration);
+            expect(getCliLiveSessionGeneration(cacheProbeOwner!)).toBe(cacheProbeSteadyGeneration);
 
             const thinkingPatchPayload = await activeClient.request("sessions.patch", {
               key: sessionKey,
@@ -890,7 +892,7 @@ describeLive("gateway live (cli backend)", () => {
             // models that render the thinking configuration ahead of them. Assert the required
             // process rotation here; the following steady turn proves the new prefix is reusable.
             // https://platform.claude.com/docs/en/build-with-claude/prompt-caching#what-invalidates-the-cache
-            const switchedGeneration = getClaudeGeneration(cacheProbeOwner!);
+            const switchedGeneration = getCliLiveSessionGeneration(cacheProbeOwner!);
             expect(switchedGeneration).toBeTruthy();
             expect(switchedGeneration).not.toBe(cacheProbeSteadyGeneration);
 
@@ -903,7 +905,7 @@ describeLive("gateway live (cli backend)", () => {
               return;
             }
             expect(steadyHitRate).toBeGreaterThanOrEqual(CLI_BACKEND_MIN_CACHE_HIT_RATE);
-            expect(getClaudeGeneration(cacheProbeOwner!)).toBe(switchedGeneration);
+            expect(getCliLiveSessionGeneration(cacheProbeOwner!)).toBe(switchedGeneration);
           }
         }
 
