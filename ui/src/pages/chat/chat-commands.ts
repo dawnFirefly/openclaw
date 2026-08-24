@@ -35,7 +35,7 @@ import { handleAbortChat } from "./run-lifecycle.ts";
 import { scheduleChatScroll, type ChatScrollHost } from "./scroll.ts";
 
 let refreshSeq = 0;
-const REMOTE_SLASH_COMMAND_CACHE_TTL_MS = 60_000;
+export const SLASH_COMMAND_CATALOG_TTL_MS = 60_000;
 
 type RemoteSlashCommandCacheEntry = {
   commands?: SlashCommandDef[];
@@ -218,12 +218,27 @@ async function requestRemoteSlashCommands(
     const commands = buildSlashCommandsFromEntries(getRemoteCommandEntries(result));
     getRemoteSlashCommandCache(client).set(remoteSlashCommandCacheKey(agentId), {
       commands,
-      expiresAt: Date.now() + REMOTE_SLASH_COMMAND_CACHE_TTL_MS,
+      expiresAt: Date.now() + SLASH_COMMAND_CATALOG_TTL_MS,
     });
     return commands;
   } catch {
     return fallback ?? buildFallbackSlashCommands();
   }
+}
+
+export async function fetchSlashCommandCatalog(
+  client: GatewayBrowserClient,
+  agentId: string | undefined,
+): Promise<readonly SlashCommandDef[]> {
+  const result = await client.request<CommandsListResult>("commands.list", {
+    ...(agentId ? { agentId } : {}),
+    includeArgs: true,
+    scope: "text",
+  });
+  if (!Array.isArray(result?.commands)) {
+    throw new Error("Gateway returned an invalid command catalog");
+  }
+  return buildSlashCommandsFromEntries(getRemoteCommandEntries(result));
 }
 
 function loadRemoteSlashCommands(

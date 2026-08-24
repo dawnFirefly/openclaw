@@ -1,13 +1,15 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { ref } from "lit/directives/ref.js";
+import type { GatewayBrowserClient } from "../../api/gateway.ts";
 import { icons } from "../../components/icons.ts";
 import type { ImageLightboxItem } from "../../components/image-lightbox.ts";
 import { t } from "../../i18n/index.ts";
 import "../../components/tooltip.ts";
 import type { ChatAttachment } from "../../lib/chat/chat-types.ts";
+import { buildFallbackSlashCommands, type SlashCommandDef } from "../../lib/chat/commands.ts";
 import { formatUiError } from "../../lib/format-error.ts";
-import { refreshSlashCommands } from "../chat/chat-commands.ts";
+import { SLASH_COMMAND_CATALOG_TTL_MS, fetchSlashCommandCatalog } from "../chat/chat-commands.ts";
 import {
   createChatAttachmentDropHandlers,
   handleChatAttachmentPaste,
@@ -140,6 +142,12 @@ function renderStartControl(options: NewSessionComposerOptions) {
 
 export class NewSessionComposerTextareaController {
   private textarea: HTMLTextAreaElement | null = null;
+  private commandClient: GatewayBrowserClient | null = null;
+  private commandAgentId = "";
+  private commandConnectionEpoch = 0;
+  private commandGeneration = 0;
+  private commandCatalog: readonly SlashCommandDef[] = buildFallbackSlashCommands();
+  private commandCatalogExpiresAt = 0;
   readonly skillMenuState = createSkillMenuState();
 
   readonly ref = (element?: Element) => {
@@ -164,8 +172,59 @@ export class NewSessionComposerTextareaController {
 
   readonly getTextarea = () => this.textarea;
 
+  syncCommandOwner(client: GatewayBrowserClient | null, agentId: string, connectionEpoch: number) {
+    const normalizedAgentId = agentId.trim();
+    if (
+      this.commandClient === client &&
+      this.commandAgentId === normalizedAgentId &&
+      this.commandConnectionEpoch === connectionEpoch
+    ) {
+      return;
+    }
+    this.commandClient = client;
+    this.commandAgentId = normalizedAgentId;
+    this.commandConnectionEpoch = connectionEpoch;
+    this.commandGeneration += 1;
+    this.commandCatalog = buildFallbackSlashCommands();
+    this.commandCatalogExpiresAt = 0;
+    resetSkillMenuState(this.skillMenuState);
+  }
+
+  async refreshCommandCatalog(
+    client: GatewayBrowserClient,
+    agentId: string,
+    connectionEpoch: number,
+  ): Promise<void> {
+    this.syncCommandOwner(client, agentId, connectionEpoch);
+    if (Date.now() < this.commandCatalogExpiresAt) {
+      return;
+    }
+    const normalizedAgentId = agentId.trim();
+    const generation = ++this.commandGeneration;
+    const catalog = await fetchSlashCommandCatalog(client, normalizedAgentId).catch(() => null);
+    if (
+      this.commandGeneration === generation &&
+      this.commandClient === client &&
+      this.commandAgentId === normalizedAgentId &&
+      this.commandConnectionEpoch === connectionEpoch
+    ) {
+      if (catalog) {
+        this.commandCatalog = catalog;
+        this.commandCatalogExpiresAt = Date.now() + SLASH_COMMAND_CATALOG_TTL_MS;
+      }
+    }
+  }
+
+  readonly getCommandCatalog = () => this.commandCatalog;
+
   disconnect() {
     resetSkillMenuState(this.skillMenuState);
+    this.commandGeneration += 1;
+    this.commandClient = null;
+    this.commandAgentId = "";
+    this.commandConnectionEpoch = 0;
+    this.commandCatalog = buildFallbackSlashCommands();
+    this.commandCatalogExpiresAt = 0;
     if (this.textarea) {
       disconnectTextareaOverflowObserver(this.textarea);
       this.textarea = null;
@@ -250,6 +309,7 @@ function renderNewSessionComposer(options: NewSessionComposerOptions) {
     getDraft: () => options.textareaController.getTextarea()?.value ?? options.message,
     commitDraft: options.onInput,
     getTextarea: options.textareaController.getTextarea,
+    getCommandCatalog: options.textareaController.getCommandCatalog,
     refreshCommands: options.refreshCommands,
   };
   const updateSkills = (target: HTMLTextAreaElement) =>
@@ -376,6 +436,7 @@ function renderNewSessionComposer(options: NewSessionComposerOptions) {
 export function renderNewSessionDraftComposer(options: {
   agent?: import("../../api/types.ts").GatewayAgentRow;
   agentId: string;
+  connectionEpoch: number;
   attachmentDraft: NewSessionAttachmentDraft;
   canSubmit: boolean;
   context: import("../../app/context.ts").ApplicationContext | undefined;
@@ -403,6 +464,11 @@ export function renderNewSessionDraftComposer(options: {
 }) {
   const readSignal = options.attachmentDraft.readSignal;
   const commandClient = options.context?.gateway.snapshot.client;
+  options.textareaController.syncCommandOwner(
+    commandClient ?? null,
+    options.agentId,
+    options.connectionEpoch,
+  );
   return renderNewSessionComposer({
     attachmentLimits: options.context?.gateway.snapshot.hello?.policy?.attachments,
     attachments: options.attachmentDraft.attachments,
@@ -424,7 +490,12 @@ export function renderNewSessionDraftComposer(options: {
     requiresModifier: options.requiresModifier,
     requestUpdate: options.requestUpdate,
     refreshCommands: commandClient
-      ? () => refreshSlashCommands({ client: commandClient, agentId: options.agentId })
+      ? () =>
+          options.textareaController.refreshCommandCatalog(
+            commandClient,
+            options.agentId,
+            options.connectionEpoch,
+          )
       : undefined,
     submitDisabledReason: options.submitDisabledReason,
     blockedSubmitNotice: options.blockedSubmitNotice,

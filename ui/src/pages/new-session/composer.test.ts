@@ -2,7 +2,12 @@
 
 import { render } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildFallbackSlashCommands, replaceSlashCommands } from "../../lib/chat/commands.ts";
+import type { ApplicationContext } from "../../app/context.ts";
+import {
+  SLASH_COMMANDS,
+  buildFallbackSlashCommands,
+  replaceSlashCommands,
+} from "../../lib/chat/commands.ts";
 import { waitForFast } from "../../test-helpers/wait-for.ts";
 import { adjustTextareaHeight } from "../chat/components/chat-composer-dom.ts";
 import { NewSessionAttachmentDraft } from "./attachment-draft.ts";
@@ -33,6 +38,7 @@ function renderComposer(
     onInput?: (message: string) => void;
     onSubmit?: () => void;
     textareaController?: NewSessionComposerTextareaController;
+    context?: ApplicationContext;
   } = {},
 ) {
   const container = document.createElement("div");
@@ -51,9 +57,10 @@ function renderComposer(
     render(
       renderNewSessionDraftComposer({
         agentId: "main",
+        connectionEpoch: 1,
         attachmentDraft,
         canSubmit: overrides.canSubmit ?? true,
-        context: undefined,
+        context: overrides.context,
         isCatalogTarget: true,
         message,
         visibility: overrides.visibility,
@@ -108,18 +115,34 @@ afterEach(() => {
 });
 
 describe("new-session composer keyboard submission", () => {
-  it("opens skill mentions and inserts the selected skill with Enter", () => {
+  it("opens skill mentions and inserts the selected skill with Enter", async () => {
     replaceSlashCommands([
       {
-        key: "release_notes",
-        name: "release_notes",
-        description: "Draft release notes.",
+        key: "chat_skill",
+        name: "chat_skill",
+        description: "Active chat skill.",
         source: "skill",
         skillModelVisible: true,
       },
     ]);
+    const request = vi.fn().mockResolvedValue({
+      commands: [
+        {
+          name: "release_notes",
+          textAliases: ["/release_notes"],
+          description: "Draft release notes.",
+          source: "skill",
+          scope: "text",
+          acceptsArgs: false,
+          skillModelVisible: true,
+        },
+      ],
+    });
     let message = "";
     const { composer } = renderComposer({
+      context: {
+        gateway: { snapshot: { client: { request } } },
+      } as unknown as ApplicationContext,
       onInput: (next) => {
         message = next;
       },
@@ -133,7 +156,15 @@ describe("new-session composer keyboard submission", () => {
     textarea.setSelectionRange(1, 1);
     textarea.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
 
-    expect(composer.querySelector(".skill-menu")?.textContent).toContain("release_notes");
+    await waitForFast(() =>
+      expect(composer.querySelector(".skill-menu")?.textContent).toContain("release_notes"),
+    );
+    expect(request).toHaveBeenCalledWith("commands.list", {
+      agentId: "main",
+      includeArgs: true,
+      scope: "text",
+    });
+    expect(SLASH_COMMANDS.map((command) => command.name)).toEqual(["chat_skill"]);
     textarea.dispatchEvent(
       new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }),
     );
@@ -338,6 +369,7 @@ describe("new-session composer sizing lifecycle", () => {
     render(
       renderNewSessionDraftComposer({
         agentId: "main",
+        connectionEpoch: 1,
         attachmentDraft: first.attachmentDraft,
         canSubmit: true,
         context: undefined,
@@ -363,6 +395,7 @@ describe("new-session composer sizing lifecycle", () => {
     render(
       renderNewSessionDraftComposer({
         agentId: "main",
+        connectionEpoch: 1,
         attachmentDraft: first.attachmentDraft,
         canSubmit: true,
         context: undefined,
