@@ -181,7 +181,6 @@ describe("AgentsPage model catalog", () => {
     expect(request).toHaveBeenNthCalledWith(2, "models.list", {
       agentId: "main",
       preparedOnly: true,
-      refresh: true,
       view: "configured",
     });
   });

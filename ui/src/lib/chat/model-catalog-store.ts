@@ -67,8 +67,7 @@ export async function loadModels(
   const cached = cache.get(cacheKey);
   const now = Date.now();
   const refresh =
-    bypassCache ||
-    (opts.refreshIfDue === true && (cached?.refreshEligibleAt ?? 0) <= now);
+    bypassCache || (opts.refreshIfDue === true && (cached?.refreshEligibleAt ?? 0) <= now);
   const nextRefreshEligibleAt = refresh
     ? now + MODEL_CATALOG_REFRESH_COOLDOWN_MS
     : cached?.refreshEligibleAt;
@@ -100,7 +99,7 @@ export async function loadModels(
     view: "configured",
     agentId,
     ...(opts.preparedOnly ? { preparedOnly: true } : {}),
-    ...(refresh ? { refresh: true } : {}),
+    ...(refresh && !opts.preparedOnly ? { refresh: true } : {}),
   };
   const request =
     requestTimeoutMs === undefined
